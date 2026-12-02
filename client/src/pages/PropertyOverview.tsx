@@ -4,13 +4,14 @@ import { useAuth } from "@/hooks/use-auth";
 import { useProperty, useProject, useEstimates, useCreateProject, useMyOrganization } from "@/hooks/use-projects";
 import { STATUS_LABELS, STATUS_BADGE_CLASS } from "@/lib/projectStatus";
 import { EditPropertyDialog } from "@/components/EditPropertyDialog";
+import { SendPropertyDialog } from "@/components/SendPropertyDialog";
 import { PropertySatelliteImage } from "@/components/PropertySatelliteImage";
 import { PlanThumbnail } from "@/lib/planPreview";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog";
-import { ArrowLeft, Fence, Sprout, Plus, ArrowRight, Pencil } from "lucide-react";
+import { ArrowLeft, Fence, Sprout, Plus, ArrowRight, Pencil, Send } from "lucide-react";
 import { useState } from "react";
 import NotFound from "./not-found";
 import { format } from "date-fns";
@@ -184,6 +185,7 @@ function PropertyOverviewContent({ propertyId, isGuest }: { propertyId: number; 
   // FenceProjectRow's comment on why status is org-only.
   const { data: myOrg } = useMyOrganization({ enabled: !isGuest });
   const isOrgMember = !!myOrg;
+  const { user } = useAuth();
 
   if (isLoading) {
     return (
@@ -225,6 +227,17 @@ function PropertyOverviewContent({ propertyId, isGuest }: { propertyId: number; 
               <Pencil className="w-3.5 h-3.5" /> Edit Property
             </Button>
           </EditPropertyDialog>
+
+          {/* Admin-only: hand this property to a user (CLAUDE.md "Admin:
+              send a property to a user"). Only on the admin's OWN
+              properties, matching the server's own scope. */}
+          {(user as any)?.isAdmin && property.userId === (user as any)?.id && (
+            <SendPropertyDialog property={property}>
+              <Button variant="outline" size="sm" className="gap-1.5 mt-2 w-full">
+                <Send className="w-3.5 h-3.5" /> Send to a user
+              </Button>
+            </SendPropertyDialog>
+          )}
 
           <div className="mt-[18px] pt-[18px] border-t border-border divide-y divide-border">
             <div className="pb-[11px]">

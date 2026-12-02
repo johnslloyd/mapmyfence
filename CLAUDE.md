@@ -5550,6 +5550,58 @@ non-draggable, not just visually suggested to be); separately opened
 confirmed its new "View real map →" link resolves to the identical
 route. Test data deleted afterward; `npm run build` re-confirmed clean.
 
+## Admin: send a property to a user (2026-12-01)
+
+For helping early users: an admin (`users.isAdmin`) creates a property
+on their own account, draws the fence in the normal editor, then hands
+it to an existing user by email. Design choices were made with the user
+before building:
+
+- **Transfer, not copy.** `properties.userId` moves to the recipient in
+  one UPDATE (`storage.transferProperty`). Everything under a property
+  (projects, fence lines, coordinates, gates, yard boundary) hangs off
+  `properties.id`, so it follows with no other row touched. The property
+  leaves the admin's account. No new table.
+- **Only the admin's own properties.** `POST /api/admin/properties/:id/send`
+  (`api.admin.sendProperty`, `isAdmin`-gated) looks the property up with
+  `storage.getProperty(id, adminId)`, so it can't reassign another
+  user's property. Sending to yourself is a 400.
+- **No account for that email → 404 with `code: "no_account"`**, nothing
+  created (no shadow accounts). The dialog shows its own screen for this:
+  why it was blocked, that the property is still on the admin's account,
+  and a copyable `/register` link to send them. Lookup tries the email
+  as typed, then lowercased (registration doesn't normalize case).
+- **Free-plan property limit does not apply** to a received property;
+  the recipient's own later creates are still capped as usual.
+- **The recipient gets an email** ("Your fence plan is ready in
+  PostPlotter", linking `/properties/:id`), via `sendEmail`. The
+  response's `emailSent` says whether it went out; the dialog tells the
+  admin to contact them if not. Console-logged locally, as always.
+- Logged as `admin_sent_property` (`userId` = admin, `targetUserId` =
+  recipient, `propertyId`).
+
+**UI**: a "Send to a user" button under "Edit Property" on
+`PropertyOverview.tsx`, shown only when the viewer is an admin AND owns
+the property. `SendPropertyDialog.tsx` has three states (email form,
+no-account screen, done screen); the hook is `useAdminSendProperty`
+(`use-admin.ts`), which throws `SendPropertyError` carrying `code` so
+the dialog can tell "no account" from other errors. After a send,
+closing the dialog leaves the page for `/properties`, since the
+property isn't the admin's anymore. Nothing was added to `Admin.tsx` /
+`AdminUserDetail.tsx`; the done screen links to the recipient's admin
+detail page.
+
+Verified live on a separate dev server (port 5053, another session's
+server held 5051) with two throwaway accounts: a non-admin got 403;
+after granting admin, drew a 3-post, 318 ft line in the editor, tried an
+email with no account (the no-account screen showed, nothing moved),
+then sent to the recipient. The recipient's `/properties` showed it
+(the 1-property redirect landed them on it, with no Send button), the
+editor opened with the line intact and estimates computed; the admin's
+list was empty and a second send by them 404'd; the event row and the
+console-logged email were correct. `npm run check` and `npm run build`
+clean; both accounts, the property and their events deleted.
+
 ## Usage event logging
 
 `server/events.ts` has a `logEvent(type, {projectId, userId})` — local-only

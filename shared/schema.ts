@@ -215,8 +215,12 @@ export const events = pgTable("events", {
   // public, no-login accept route — userId is left unset (there's no
   // account on that side of the request), same as any other funnel event
   // triggered by a guest.
+  // "admin_sent_property" (2026-12-01): an admin transferred one of
+  // their own properties to another user (userId = admin, targetUserId =
+  // recipient, propertyId = the property). See CLAUDE.md "Admin: send a
+  // property to a user".
   type: text("type", {
-    enum: ["property_created", "project_created", "fence_line_created", "estimate_viewed", "account_created", "account_upgraded", "admin_viewed_users", "admin_viewed_user", "admin_viewed_project", "admin_deleted_user", "pro_requested", "admin_approved_pro", "admin_dismissed_pro_request", "quote_accepted"],
+    enum: ["property_created", "project_created", "fence_line_created", "estimate_viewed", "account_created", "account_upgraded", "admin_viewed_users", "admin_viewed_user", "admin_viewed_project", "admin_deleted_user", "pro_requested", "admin_approved_pro", "admin_dismissed_pro_request", "quote_accepted", "admin_sent_property"],
   }).notNull(),
   propertyId: integer("property_id"),
   projectId: integer("project_id"),

@@ -125,6 +125,28 @@ export const api = {
         404: errorSchemas.notFound,
       },
     },
+    // Hand one of the admin's OWN properties (and everything under it:
+    // projects, fence lines, coordinates, gates) to an existing user by
+    // email — an ownership transfer, not a copy (properties.userId moves;
+    // the cascade tree under it comes along untouched). Used to set up a
+    // fence plan for an early user. 404 with code "no_account" when no
+    // account exists for that email (no shadow accounts — they sign up
+    // first); the free-plan property limit deliberately does NOT apply.
+    sendProperty: {
+      method: 'POST' as const,
+      path: '/api/admin/properties/:id/send',
+      input: z.object({ email: z.string().trim().email() }),
+      responses: {
+        200: z.object({
+          propertyId: z.number(),
+          recipient: z.object({ id: z.string(), email: z.string() }),
+          emailSent: z.boolean(),
+        }),
+        400: errorSchemas.validation,
+        403: errorSchemas.notFound,
+        404: z.object({ message: z.string(), code: z.string().optional() }),
+      },
+    },
     // The two possible responses to a pending Pro request (see
     // account.upgrade above) — approve grants it (plan -> "pro"),
     // dismiss clears the request without granting anything. Both are
