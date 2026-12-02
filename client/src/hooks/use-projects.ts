@@ -303,6 +303,26 @@ export function useParcelLookup() {
   });
 }
 
+// Mississippi-only address → parcel match + neighbor addresses (see
+// api.parcels.locate). Called automatically after an address search, so
+// failures are silent here — the caller keeps the geocoded view
+// rather than toasting about a lookup the user never asked for.
+export function useParcelLocate() {
+  return useMutation({
+    // Mississippi's server is sometimes slow on a first request and hits
+    // the 10 s timeout (seen live, then 2-3 s on the next try); one retry
+    // usually gets it.
+    retry: 1,
+    mutationFn: async ({ lat, lng, address }: { lat: number; lng: number; address?: string }) => {
+      const params = new URLSearchParams({ lat: String(lat), lng: String(lng) });
+      if (address) params.set("address", address);
+      const res = await fetch(`${api.parcels.locate.path}?${params}`, { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to locate parcel");
+      return api.parcels.locate.responses[200].parse(await res.json());
+    },
+  });
+}
+
 // ============================================
 // FENCE LINES
 // ============================================

@@ -213,3 +213,23 @@
     linear-gradient(90deg, hsl(var(--border)) 1px, transparent 1px);
   background-size: 28px 28px;
 }
+
+/* Neighboring lots' recorded addresses (Mississippi parcel data), drawn
+   at each lot's center. Light chip so it reads over any imagery, but
+   small and quiet. */
+.neighbor-address-label {
+  /* The DivIcon box is 0x0, so size to the text, not the parent. */
+  width: max-content;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.85);
+  color: hsl(var(--primary));
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}

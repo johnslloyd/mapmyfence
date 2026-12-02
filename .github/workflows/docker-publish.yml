@@ -44,4 +44,5 @@ jobs:
           # the existing free Esri map for every account.
           build-args: |
             VITE_MAPBOX_TOKEN=${{ secrets.VITE_MAPBOX_TOKEN }}
+            VITE_ARCGIS_API_KEY=${{ secrets.VITE_ARCGIS_API_KEY }}
             VITE_GA_MEASUREMENT_ID=${{ secrets.VITE_GA_MEASUREMENT_ID }}

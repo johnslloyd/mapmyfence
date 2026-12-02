@@ -5,7 +5,7 @@ import { IStorage, LastAdminError, DuplicateMemberError } from "./storage";
 import { api, FREE_PROPERTY_LIMIT, ORG_SEAT_LIMIT } from "@shared/routes";
 import { z } from "zod";
 import { logEvent } from "./events";
-import { lookupParcel, ParcelServiceUnavailableError } from "./parcels";
+import { lookupParcel, locateMsAddress, ParcelServiceUnavailableError } from "./parcels";
 import { sendEmail } from "./email";
 import crypto from "crypto";
 import { calculateQuotePricing } from "./quotePricing";
@@ -76,6 +76,27 @@ export async function registerRoutes(
     } catch (err: any) {
       console.error('Failed to get estimates', err);
       res.status(500).json({ message: err.message || 'Failed to get estimates' });
+    }
+  });
+
+  app.get(api.parcels.locate.path, async (req, res) => {
+    const schema = z.object({
+      lat: z.coerce.number().min(-90).max(90),
+      lng: z.coerce.number().min(-180).max(180),
+      address: z.string().max(300).optional(),
+    });
+    const parsed = schema.safeParse(req.query);
+    if (!parsed.success) {
+      return res.status(400).json({ message: "lat and lng query params are required" });
+    }
+    try {
+      res.json(await locateMsAddress(parsed.data.lat, parsed.data.lng, parsed.data.address || undefined));
+    } catch (err: any) {
+      if (err instanceof ParcelServiceUnavailableError) {
+        return res.status(503).json({ message: err.message });
+      }
+      console.error('Failed to locate parcel', err);
+      res.status(500).json({ message: 'Failed to locate parcel' });
     }
   });
 

@@ -31,6 +31,12 @@ WORKDIR /app
 ARG VITE_MAPBOX_TOKEN
 ENV VITE_MAPBOX_TOKEN=${VITE_MAPBOX_TOKEN}
 
+# VITE_ARCGIS_API_KEY: optional ArcGIS key sent with address searches
+# (MapEditorComponent's esriGeocode). Build-time, same reason as above.
+# Unset = searches go to Esri without a key.
+ARG VITE_ARCGIS_API_KEY
+ENV VITE_ARCGIS_API_KEY=${VITE_ARCGIS_API_KEY}
+
 # VITE_GA_MEASUREMENT_ID (client/src/lib/analytics.ts's Google
 # Analytics 4 ID, "G-XXXXXXXXXX") is a build-time value for the same
 # reason as the Mapbox token above. Not a secret — it's visible in any
