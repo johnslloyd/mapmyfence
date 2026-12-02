@@ -6,7 +6,7 @@ import { Undo2, Save, Trash2, Ruler, Search, Loader2, MapPinned, AlertTriangle, 
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { useParcelLookup } from "@/hooks/use-projects";
+import { useParcelLookup, useParcelLocate } from "@/hooks/use-projects";
 import { GATE_LABEL, GATE_WIDTH_FEET } from "@/lib/gates";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { cn } from "@/lib/utils";
@@ -90,6 +90,68 @@ const DEFAULT_ZOOM = 4;
 const MS_BOUNDS = { minLat: 29.9, maxLat: 35.1, minLng: -91.8, maxLng: -87.9 };
 function isLikelyInMississippi(lat: number, lng: number): boolean {
   return lat >= MS_BOUNDS.minLat && lat <= MS_BOUNDS.maxLat && lng >= MS_BOUNDS.minLng && lng <= MS_BOUNDS.maxLng;
+}
+
+type GeocodeCandidate = { lat: number; lon: number; display_name: string };
+type GeocodeOutcome = { results: GeocodeCandidate[]; trusted: boolean };
+
+// Esri's World Geocoding Service (2026-12-01). Checked live against the
+// addresses that drove this file's older geocoding fixes: "422 Carol Ann
+// Cove, Southaven" came back as a rooftop PointAddress (Nominatim put it
+// on a different street's lot), and "12141 N Shady Tree Ln", which
+// Nominatim sent to Idaho, came back as the real Arlington, TN address.
+// `VITE_ARCGIS_API_KEY` (a build-time secret, like the Mapbox token) is
+// sent as `token` when set. Returns null if Esri can't be reached, so the
+// caller falls back to Nominatim.
+const ESRI_ADDRESS_TYPES = new Set(["PointAddress", "Subaddress", "StreetAddress", "StreetAddressExt", "StreetInt", "StreetName", "PostalExt", "Postal", "Locality"]);
+const ESRI_PRECISE_TYPES = new Set(["PointAddress", "Subaddress", "StreetAddress", "StreetAddressExt"]);
+async function esriGeocode(searchAddress: string): Promise<GeocodeOutcome | null> {
+  try {
+    const params = new URLSearchParams({
+      f: "json",
+      SingleLine: searchAddress,
+      countryCode: "USA",
+      maxLocations: "5",
+      outFields: "Addr_type,Score",
+    });
+    const token = import.meta.env.VITE_ARCGIS_API_KEY as string | undefined;
+    if (token) params.set("token", token);
+    const res = await fetch(`https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?${params}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data.error || !Array.isArray(data.candidates)) return null;
+    // Drop weak and non-address matches ("asdf" comes back as a score-75
+    // point of interest) and duplicate labels.
+    const seen = new Set<string>();
+    const good = data.candidates.filter((c: any) => {
+      if (c.score < 80 || !ESRI_ADDRESS_TYPES.has(c.attributes?.Addr_type)) return false;
+      if (seen.has(c.address)) return false;
+      seen.add(c.address);
+      return true;
+    });
+    const results: GeocodeCandidate[] = good.map((c: any) => ({ lat: c.location.y, lon: c.location.x, display_name: c.address }));
+    // Go straight there only for a precise, high-scoring top match with no
+    // close runner-up. "200 E Capitol St" (100) vs "200 W Capitol St"
+    // (98.18) counts as clear; two 100s in different states would not.
+    const [top, next] = good;
+    const trusted = !!top && ESRI_PRECISE_TYPES.has(top.attributes.Addr_type) && top.score >= 97 && (!next || next.score < top.score - 1);
+    return { results, trusted };
+  } catch {
+    return null;
+  }
+}
+
+// The previous geocoder, now only a fallback when Esri is unreachable.
+// See looksSpecificEnoughToTrust and the countrycodes comment in handleSearch.
+async function nominatimGeocode(searchAddress: string): Promise<GeocodeOutcome> {
+  const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&countrycodes=us&q=${encodeURIComponent(searchAddress)}&limit=5`);
+  const rawResults = await response.json();
+  // Nominatim can return more than one raw entry for the same place.
+  const seenNames = new Set<string>();
+  const results: GeocodeCandidate[] = rawResults
+    .filter((r: any) => (seenNames.has(r.display_name) ? false : (seenNames.add(r.display_name), true)))
+    .map((r: any) => ({ lat: parseFloat(r.lat), lon: parseFloat(r.lon), display_name: r.display_name }));
+  return { results, trusted: results.length === 1 && looksSpecificEnoughToTrust(searchAddress) };
 }
 
 // Real finding (2026-09-14) while building the disambiguation prompt
@@ -243,6 +305,22 @@ const cornerPostIcon = new DivIcon({
   iconAnchor: [7, 7],
   tooltipAnchor: [0, -7],
 });
+
+// Small address chip for a neighboring lot (Mississippi parcel data — see
+// useParcelLocate). Text comes from county records, so it's escaped.
+function escapeHtml(text: string) {
+  return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+}
+function neighborLabelIcon(text: string) {
+  return new DivIcon({
+    className: "",
+    html: `<div class="neighbor-address-label">${escapeHtml(text)}</div>`,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+  });
+}
+// Neighbor labels only show this close in; zoomed out they'd pile up.
+const NEIGHBOR_LABEL_MIN_ZOOM = 18;
 
 const postIcon = {
   path: "M-1,-1 L1,-1 L1,1 L-1,1 Z",
@@ -725,10 +803,14 @@ function MapEvents({ onMapClick }: { onMapClick: (e: any) => void }) {
 // instance the same way `useMap()` does; the mount-time effect below
 // covers the initial center, since `moveend` only fires on a later,
 // real pan/zoom.
-function MapCenterTracker({ onCenterChange }: { onCenterChange: (center: LatLng) => void }) {
-  const map = useMapEvents({ moveend: () => onCenterChange(map.getCenter()) });
+function MapCenterTracker({ onCenterChange, onZoomChange }: { onCenterChange: (center: LatLng) => void; onZoomChange?: (zoom: number) => void }) {
+  const map = useMapEvents({
+    moveend: () => onCenterChange(map.getCenter()),
+    zoomend: () => onZoomChange?.(map.getZoom()),
+  });
   useEffect(() => {
     onCenterChange(map.getCenter());
+    onZoomChange?.(map.getZoom());
   }, [map]);
   return null;
 }
@@ -825,6 +907,15 @@ export function MapEditorComponent({ initialCenter, initialAddress, onSave, isSa
     geometry?: GeoJSON.Polygon | GeoJSON.MultiPolygon | any;
   } | null>(null);
   const parcelLookup = useParcelLookup();
+  // Mississippi only: after an address search, match the address to its
+  // real parcel (centering on that lot and outlining it) and label
+  // the neighboring lots. See server/parcels.ts's locateMsAddress for why.
+  const parcelLocate = useParcelLocate();
+  const [neighborLabels, setNeighborLabels] = useState<{ parcelId: string; siteAddress: string; labelPoint: [number, number] }[]>([]);
+  const [mapZoom, setMapZoom] = useState<number | null>(null);
+  // The address the current search was for, so a candidate picked from the
+  // "Which one did you mean?" card can still be matched to its parcel.
+  const lastSearchAddressRef = useRef<string | undefined>(initialAddress);
   // Drives whether "Show property line" even renders — see
   // isLikelyInMississippi's own comment and MapCenterTracker below.
   // Starts null (unknown) rather than defaulting to visible, so there's
@@ -958,6 +1049,9 @@ export function MapEditorComponent({ initialCenter, initialAddress, onSave, isSa
     // exactly where the user confirmed their yard is, while the address
     // geocode is the step real users kept failing at.
     if (initialAddress) setAddress(initialAddress);
+    if (initialCenter && isLikelyInMississippi(initialCenter[0], initialCenter[1])) {
+      locateParcel(initialCenter[0], initialCenter[1]);
+    }
     if (initialAddress && existingLines.length === 0 && !initialCenter) {
       handleSearch(initialAddress, false);
     }
@@ -974,6 +1068,8 @@ export function MapEditorComponent({ initialCenter, initialAddress, onSave, isSa
 
   const handleSearch = async (searchAddress: string, zoomToState: boolean) => {
     if (!searchAddress.trim()) return;
+    lastSearchAddressRef.current = searchAddress;
+    setNeighborLabels([]);
     setIsSearching(true);
     try {
       // countrycodes=us: this app is entirely US-focused (retailer pricing,
@@ -994,20 +1090,14 @@ export function MapEditorComponent({ initialCenter, initialAddress, onSave, isSa
       // Nominatim ranked first regardless of whether that was even
       // close to right. See geocodeCandidates' own comment for the
       // real fix this enables.
-      const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&countrycodes=us&q=${encodeURIComponent(searchAddress)}&limit=5`);
-      const rawResults = await response.json();
-      // De-duplicate by display_name — Nominatim can return more than
-      // one raw entry (different OSM object types) for what's really
-      // the SAME place, which would otherwise show a disambiguation
-      // prompt for an address that was never actually ambiguous.
-      const seenNames = new Set<string>();
-      const results = rawResults.filter((r: any) => {
-        if (seenNames.has(r.display_name)) return false;
-        seenNames.add(r.display_name);
-        return true;
-      });
+      // Esri first (2026-12-01): it has rooftop-level points for individual
+      // addresses and real confidence scores, where Nominatim estimates a
+      // house's position along the street (see esriGeocode's comment).
+      // Nominatim stays as the fallback if Esri can't be reached.
+      const esri = await esriGeocode(searchAddress);
+      const { results, trusted } = esri ?? (await nominatimGeocode(searchAddress));
       const closeZoom = (useMapboxImagery ? MAPBOX_NATIVE_ZOOM : 20) - ADDRESS_SEARCH_ZOOM_OUT;
-      if (results.length === 1 && looksSpecificEnoughToTrust(searchAddress)) {
+      if (trusted) {
         // Only auto-navigate when BOTH the API gave one answer AND the
         // input itself had enough in it (a ZIP or a real state) to trust
         // that answer — a single result for a bare, state-less query
@@ -1020,7 +1110,7 @@ export function MapEditorComponent({ initialCenter, initialAddress, onSave, isSa
         // instead of that one) shouldn't land at a more conservative
         // zoom than the same property would get after its first line
         // is saved and the page reloads.
-        handleAddressFound(parseFloat(lat), parseFloat(lon), zoomToState ? 8 : closeZoom);
+        handleAddressFound(lat, lon, zoomToState ? 8 : closeZoom);
         setGeocodeIssue(null);
         setGeocodeCandidates(null);
       } else if (results.length >= 1) {
@@ -1028,10 +1118,7 @@ export function MapEditorComponent({ initialCenter, initialAddress, onSave, isSa
         // or a single result the input itself didn't earn enough trust
         // for — either way, hold off on navigating anywhere until the
         // user actually confirms which real place they meant.
-        setGeocodeCandidates({
-          zoomToState,
-          results: results.map((r: any) => ({ lat: parseFloat(r.lat), lon: parseFloat(r.lon), display_name: r.display_name })),
-        });
+        setGeocodeCandidates({ zoomToState, results });
         setGeocodeIssue(null);
       } else {
         toast({ title: "Address not found", description: "The provided address could not be located.", variant: "destructive" });
@@ -1133,8 +1220,49 @@ export function MapEditorComponent({ initialCenter, initialAddress, onSave, isSa
     setPoints([]);
   };
 
+  // Mississippi parcel match. `address` given → find the lot recorded under
+  // that address near (lat, lng); omitted → the lot under the point (a saved
+  // "use my location" spot). Failures are silent: the geocoded view stays.
+  // mutateAsync + a sequence number, not mutate()'s per-call onSuccess:
+  // TanStack drops per-call callbacks for all but the latest call and
+  // when its observer changes, which left the map on the street-range
+  // estimate intermittently (seen live: two lookups fired, the right
+  // lot came back, and nothing was applied). The sequence number keeps a
+  // slow, older response from overwriting a newer search's result.
+  const locateSeqRef = useRef(0);
+  const locateParcel = async (lat: number, lng: number, address?: string) => {
+    const seq = ++locateSeqRef.current;
+    let result;
+    try {
+      result = await parcelLocate.mutateAsync({ lat, lng, address });
+    } catch (err) {
+      console.warn("Parcel locate failed; keeping the geocoded view", err);
+      return;
+    }
+    if (seq !== locateSeqRef.current) return;
+    setNeighborLabels(result.neighbors);
+    if (result.match) {
+      setParcel(result.match);
+      if (result.matchedBy === "address" && mapRef.current) {
+        mapRef.current.setView(result.match.labelPoint, mapRef.current.getZoom());
+      }
+    } else if (address) {
+      // Street-range estimate stands, but say so, and point at the
+      // neighbor labels, which show each lot's real recorded address.
+      setGeocodeIssue({
+        address,
+        message: "We couldn't find this exact address in Mississippi's parcel records, so the map may be centered a few houses off. The labels on the map show each lot's recorded address. Drag the map to your lot, or try the address again.",
+      });
+    }
+  };
+
   const handleAddressFound = (lat: number, lng: number, zoom: number) => {
     if (mapRef.current) mapRef.current.setView([lat, lng], zoom);
+    // A state-level zoom (zoomToState) isn't a specific place, so no
+    // parcel lookup.
+    if (zoom > 8 && isLikelyInMississippi(lat, lng)) {
+      locateParcel(lat, lng, lastSearchAddressRef.current);
+    }
   };
   
   const handlePointDragEnd = (index: number, newLatLng: LatLng) => {
@@ -1244,8 +1372,15 @@ export function MapEditorComponent({ initialCenter, initialAddress, onSave, isSa
             itself, which a plain unweighted rule here would lose to. */}
         <style>{`.leaflet-drag-handle { cursor: grab !important; } .leaflet-drag-handle:active { cursor: grabbing !important; }`}</style>
         {(isDrawing || isExtending) && <MapEvents onMapClick={handleMapClick} />}
-        <MapCenterTracker onCenterChange={setMapCenter} />
+        <MapCenterTracker onCenterChange={setMapCenter} onZoomChange={setMapZoom} />
         <FitBoundsOnLoad existingLines={existingLines} isMobile={isMobile} maxZoom={useMapboxImagery ? MAPBOX_NATIVE_ZOOM : TILE_NATIVE_ZOOM} />
+
+        {mapZoom != null && mapZoom >= NEIGHBOR_LABEL_MIN_ZOOM && neighborLabels.map((n) => (
+          // House number only, like a printed map: full "426 CAROL ANN CV"
+          // labels overlapped on narrow lots, and the street names already
+          // come from the map's own street-label layer.
+          <Marker key={n.parcelId} position={n.labelPoint} icon={neighborLabelIcon(n.siteAddress.split(" ")[0])} interactive={false} zIndexOffset={-2000} />
+        ))}
 
         {parcel && parcel.geometry && (
           // key forces a remount on a new lookup — react-leaflet's GeoJSON
@@ -1407,7 +1542,7 @@ export function MapEditorComponent({ initialCenter, initialAddress, onSave, isSa
                 </p>
                 {geocodeCandidates.results.length === 1 && (
                   <p className="text-xs text-muted-foreground">
-                    That search didn't include a city or state, so we want to confirm before centering the map here.
+                    We couldn't match that address exactly, so please confirm before we center the map here.
                   </p>
                 )}
               </div>
@@ -1610,7 +1745,10 @@ export function MapEditorComponent({ initialCenter, initialAddress, onSave, isSa
               Hide property line
             </Button>
           )}
-          {showsParcelFeature && (
+          {/* One button at a time: with the property line now shown
+              automatically after a Mississippi address search, showing
+              both "Hide" and "Show" overflowed narrow screens. */}
+          {showsParcelFeature && !parcel && (
             <Button
               size="sm"
               variant="secondary"

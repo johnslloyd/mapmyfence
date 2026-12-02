@@ -16,7 +16,7 @@ export default function Privacy() {
         <div>
           <h1 className="font-display text-2xl font-bold">Privacy Policy</h1>
           <p className="text-muted-foreground text-sm mt-1">
-            Last updated October 16, 2026 — PostPlotter is currently in beta.
+            Last updated December 1, 2026 — PostPlotter is currently in beta.
           </p>
         </div>
 
@@ -81,9 +81,10 @@ export default function Privacy() {
               Material estimates link out to real product pages on Lowe's and Home Depot's own
               websites — visiting those links is subject to their privacy policies, not ours.
               Map imagery and address search are provided by Esri and OpenStreetMap's Nominatim
-              service; searching an address sends that search text to Nominatim to locate it on
-              the map, and "Use my location" sends that one point to Nominatim to look up its
-              street address. Google receives the analytics described above; see Google's own{" "}
+              service; searching an address sends that search text to Esri (or to Nominatim if Esri
+              is unavailable) to locate it on the map, and "Use my location" sends that one point to
+              Nominatim to look up its street address. For properties in Mississippi, the located
+              point is also checked against the state's public parcel records to find the lot. Google receives the analytics described above; see Google's own{" "}
               <a href="https://policies.google.com/technologies/partner-sites" className="underline text-primary" target="_blank" rel="noreferrer">
                 explanation of how it uses data
               </a>

@@ -3888,6 +3888,85 @@ IPv6 `ENETUNREACH`): placed posts render as squares, the preview line,
 dots, and badge track the cursor, and dots drop out when zoomed out.
 Saving a line was not exercised because it needs the DB.
 
+## Address search: Esri geocoding, address bar, Mississippi parcel match (2026-12-01)
+
+User report: "422 Carol Ann Cove, Southaven" put the map on 406, with
+nothing marking which house was the property. Checked against the state's
+parcel records: Nominatim's point (and the Census geocoder's) fell on the
+**7158 Greenbriar Dr** lot, a different street. Both estimate a house's
+position from the street's number range. Esri's point fell inside the
+real 422 lot. Three changes:
+
+**1. Address bar above the map.** `Editor.tsx`'s map column is now a
+flex column: a 40px bar with the property's address (`MapPin` icon,
+truncated, full text on hover), then the map. It's a row of its own,
+not an overlay, so it never covers the map or a fence line; every
+absolute overlay (status pill, mobile menu trigger, 811 banner) stays
+positioned against the map box below it. Same bar for a new property
+and an existing one. This replaced a first pass the same day that put a
+navy pin plus a permanent label on the map: the label showed the
+property's *name*, not its address, and sat on the imagery, so the user
+asked for it to go (pin, label, `propertyLabel` prop and its CSS all
+deleted). `AdminProjectMapView.tsx` already shows the address in its own
+badge card, so it got no bar.
+
+**2. Esri replaces Nominatim for address search, everywhere**
+(`esriGeocode`, client-side `findAddressCandidates`, `countryCode=USA`).
+Nominatim is kept only as the fallback when Esri can't be reached
+(`nominatimGeocode`, with the old `looksSpecificEnoughToTrust` rule).
+Esri returns real confidence: candidates under score 80 or of a
+non-address type are dropped ("asdf" comes back as a 75 POI); the map
+goes straight there only when the top match is a precise type
+(PointAddress/StreetAddress…) scoring 97+ with no runner-up within 1
+point, otherwise the existing confirm/pick card shows. Checked live: the
+Southaven address (no state) now goes straight to the right lot;
+"12141 N Shady Tree Ln", which Nominatim sent to Idaho, resolves to the
+real Arlington, TN address. "Use my location"'s reverse lookup is still
+Nominatim. CSP `connect-src` (`server/index.ts` + `index.html`) allows
+`geocode.arcgis.com`; the Privacy Policy says searches go to Esri.
+
+- **Terms not confirmed.** Esri answers without a key, but Esri's docs
+  couldn't be read to confirm keyless use from a third-party app is
+  allowed. Set `VITE_ARCGIS_API_KEY` (a free ArcGIS developer key;
+  build-time ARG in the `Dockerfile` + GitHub Actions secret of that
+  name, wired like the Mapbox token) and it's sent as `token`. Esri bills
+  separately for *storing* geocode results: today a searched point is
+  never saved (only "use my location" saves coordinates). If that
+  changes, check the storage terms first.
+- The Nominatim fallback path wasn't exercised live this pass.
+
+**3. Mississippi: parcel match, auto property line, neighbor house
+numbers.** After a search lands in Mississippi (`isLikelyInMississippi`),
+the client calls `GET /api/parcels/locate` (`api.parcels.locate`,
+`useParcelLocate`, server `locateMsAddress` in `server/parcels.ts`). It
+finds the parcel within ~2 km whose `SITEADD` matches the typed house
+number and first street-name word (suffixes vary: "Cove" vs "CV" vs
+none), recenters the map on that lot, shows its outline as the
+property line (same `parcel` state as the "Show property line" button),
+and returns the neighboring lots (~65 m box) for house-number labels
+(`.neighbor-address-label`, zoom 18+ only, number only since full
+addresses overlapped). With no address (a saved "use my location"
+point), it uses the lot under the point. No match → the geocoded view
+stays and the `geocodeIssue` banner says it may be off. The bottom-right
+button now shows only Hide *or* Show, never both (they overflowed on
+mobile).
+
+- **The property line is on by default for a Mississippi property**, with
+  no click: opening a new property (no lines yet) runs the address search,
+  then this match, and reopening it does the same. A property that
+  already has lines skips the address search, so its line stays off until
+  "Show property line". Verified live on the Southaven address (new and
+  reopened, desktop and a narrow pane). On the first open the state
+  server timed out once and the retry took ~25 s in all, so the outline
+  can show up well after the map does.
+
+- The state server takes ~2.5–6 s per call and the first call sometimes
+  hits the 10 s timeout, so `useParcelLocate` retries once. Running the
+  match and neighbor queries in parallel didn't speed it up.
+- `locateParcel` uses `mutateAsync` plus a sequence ref, not `mutate()`'s
+  per-call `onSuccess`: TanStack dropped those callbacks intermittently
+  (two requests fired, the right lot came back, nothing was applied).
+
 ## "Use my location" when adding a property (2026-10-16)
 
 User feedback: people kept failing to find their address (Nominatim often
@@ -5507,6 +5586,11 @@ points: `account_created`, `project_created`, `fence_line_created`,
   picks it up. Unset = no analytics script loads. Also turn off
   "Page changes based on browser history events" in the stream's
   Enhanced measurement (see Privacy Policy section).
+- `VITE_ARCGIS_API_KEY` — **not set yet** (2026-12-01). Optional free
+  ArcGIS developer key sent with Esri address searches; build-time, same
+  as the Mapbox token (GitHub Actions secret of this name). Unset =
+  searches go to Esri without a key. See "Address search: Esri
+  geocoding..." for why it's worth setting.
 - `VITE_MAPBOX_TOKEN` — **not set anywhere yet.** A client-exposed env
   var (Vite's `VITE_` prefix convention — the first one this project has
   used; no `vite.config.ts` change needed for it to work) gating the

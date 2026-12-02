@@ -23,7 +23,7 @@ import { Label } from "@/components/ui/label";
 import { EditFenceLineCard } from "@/components/EditFenceLineCard";
 import { NewFenceLineCard } from "@/components/NewFenceLineCard";
 import { STORE_LABELS, MATERIAL_LABELS, consolidateMaterials } from "@/lib/estimates";
-import { ClipboardCheck, ShieldAlert, Send, Copy, Check, X } from "lucide-react";
+import { ClipboardCheck, ShieldAlert, Send, Copy, Check, X, MapPin } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -969,8 +969,22 @@ export default function Editor() {
   return (
     <Layout>
       <div className="flex h-full relative overflow-hidden">
-        {/* Map Area */}
-        <div className="flex-1 relative h-full min-w-0 bg-secondary/20">
+        {/* Map Area: an address bar on top, then the map. The bar is its
+            own row, not an overlay, so it never covers the map or a fence
+            line (2026-12-01, replacing an on-map pin + name label). Every
+            absolutely-positioned overlay below stays relative to the map
+            box, not the column, so top-4 still means "top of the map." */}
+        <div className="flex-1 flex flex-col h-full min-w-0">
+          <div className="h-10 shrink-0 flex items-center gap-2 px-4 border-b border-border bg-card text-card-foreground">
+            <MapPin className="w-4 h-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span
+              className={cn("text-sm truncate", project.property.address ? "font-medium" : "text-muted-foreground")}
+              title={project.property.address ?? undefined}
+            >
+              {project.property.address || "No address on this property"}
+            </span>
+          </div>
+          <div className="flex-1 relative min-h-0 bg-secondary/20">
           <MapEditorComponent
             initialCenter={project.property.latitude != null && project.property.longitude != null ? [project.property.latitude, project.property.longitude] : undefined}
             initialAddress={project.property.address ?? undefined}
@@ -1086,6 +1100,7 @@ export default function Editor() {
               </button>
             </div>
           )}
+          </div>
         </div>
 
         {/* Desktop Right Panel — docked column (there's a line to review: wider, map makes room) */}

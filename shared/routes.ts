@@ -592,6 +592,34 @@ export const api = {
         503: errorSchemas.internal,
       },
     },
+    // Mississippi only. Finds the parcel whose recorded site address
+    // matches `address` near (lat, lng) — fixing Nominatim's
+    // street-range estimates — plus the neighboring lots' addresses for
+    // map labels. Without `address`, `match` is the lot under the point.
+    // See server/parcels.ts's locateMsAddress.
+    locate: {
+      method: 'GET' as const,
+      path: '/api/parcels/locate',
+      responses: {
+        200: z.object({
+          match: z.object({
+            parcelId: z.string(),
+            ownerName: z.string().nullable(),
+            siteAddress: z.string().nullable(),
+            labelPoint: z.tuple([z.number(), z.number()]),
+            geometry: z.any(), // GeoJSON Polygon | MultiPolygon
+          }).nullable(),
+          matchedBy: z.enum(['address', 'point']).nullable(),
+          neighbors: z.array(z.object({
+            parcelId: z.string(),
+            siteAddress: z.string(),
+            labelPoint: z.tuple([z.number(), z.number()]),
+          })),
+        }),
+        400: errorSchemas.validation,
+        503: errorSchemas.internal,
+      },
+    },
   },
   fenceLines: {
     create: {
