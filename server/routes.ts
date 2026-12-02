@@ -438,6 +438,68 @@ export async function registerRoutes(
     }
   });
 
+  // Admin "send a property to a user" — an ownership transfer of one of
+  // the admin's OWN properties (see storage.transferProperty). Scoped to
+  // the admin's own properties on purpose: the feature is "set up a plan
+  // on your account, then hand it over," not a general reassign-anyone's-
+  // property tool. The free-plan property limit deliberately does not
+  // apply (a deliberate assist; the recipient's own later creates are
+  // still capped as usual).
+  app.post(api.admin.sendProperty.path, isAdmin, async (req, res) => {
+    try {
+      const adminId = (req.user as any).id;
+      const propertyId = Number(req.params.id);
+      if (!Number.isInteger(propertyId)) {
+        return res.status(404).json({ message: "Property not found" });
+      }
+      const { email } = api.admin.sendProperty.input.parse(req.body);
+
+      const property = await storage.getProperty(propertyId, adminId);
+      if (!property) {
+        return res.status(404).json({ message: "Property not found on your account" });
+      }
+
+      // Registration doesn't normalize case, so try exactly what was
+      // typed first, then lowercase.
+      const recipient = await storage.getUserByEmail(email)
+        ?? await storage.getUserByEmail(email.toLowerCase());
+      if (!recipient) {
+        return res.status(404).json({
+          code: "no_account",
+          message: `There's no PostPlotter account for ${email}. They need to sign up for a free account first, then you can send it.`,
+        });
+      }
+      if (recipient.id === adminId) {
+        return res.status(400).json({ message: "That's your own account — this property is already yours." });
+      }
+
+      await storage.transferProperty(propertyId, recipient.id);
+      logEvent("admin_sent_property", { propertyId, userId: adminId, targetUserId: recipient.id });
+
+      const origin = `${req.protocol}://${req.get("host")}`;
+      const url = `${origin}/properties/${propertyId}`;
+      const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+      const label = property.address || property.name;
+      const emailSent = await sendEmail({
+        to: recipient.email,
+        subject: "Your fence plan is ready in PostPlotter",
+        text: `We set up a fence plan for you: ${label}.\n\nIt's now in your PostPlotter account. Open it here:\n${url}\n\nYou can adjust the lines, materials and gates any time.`,
+        html: `<p>We set up a fence plan for you: <strong>${esc(label)}</strong>.</p><p>It's now in your PostPlotter account. <a href="${url}">Open your plan</a>.</p><p>You can adjust the lines, materials and gates any time.</p>`,
+      }).catch((err) => {
+        console.error("Failed to send property-sent email", err);
+        return false;
+      });
+
+      res.json({ propertyId, recipient: { id: recipient.id, email: recipient.email }, emailSent });
+    } catch (err: any) {
+      if (err instanceof z.ZodError) {
+        return res.status(400).json({ message: "Enter a valid email address", field: "email" });
+      }
+      console.error('Failed to send property', err);
+      res.status(500).json({ message: 'Failed to send property' });
+    }
+  });
+
   // The two possible responses to a pending Pro request (see
   // POST /api/account/upgrade in authRoutes.ts, which sets it). Both
   // real admin ACTIONS, not views — logged the same way admin_deleted_user

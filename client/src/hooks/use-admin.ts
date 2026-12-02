@@ -290,3 +290,50 @@ export function useAdminRemoveOrganizationMember(organizationId: number | undefi
     },
   });
 }
+
+// Admin "send a property to a user" — transfers one of the admin's own
+// properties to an existing account (see server/routes.ts). Thrown
+// errors carry `code` ("no_account" when the email has no account), so
+// the dialog can show its sign-up-first screen instead of a toast. No
+// error toast here for that reason; success toast + cache refresh only.
+export class SendPropertyError extends Error {
+  code?: string;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export function useAdminSendProperty() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  return useMutation({
+    mutationFn: async ({ propertyId, email }: { propertyId: number; email: string }) => {
+      const url = buildUrl(api.admin.sendProperty.path, { id: propertyId });
+      const res = await fetch(url, {
+        method: api.admin.sendProperty.method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+        credentials: "include",
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new SendPropertyError(body?.message || "Failed to send property", body?.code);
+      }
+      return api.admin.sendProperty.responses[200].parse(body);
+    },
+    onSuccess: (data) => {
+      // The property just left the admin's account: refresh their list
+      // and admin views so it doesn't linger as if still theirs.
+      queryClient.invalidateQueries({ queryKey: [api.properties.list.path] });
+      queryClient.invalidateQueries({ queryKey: [api.admin.listUsers.path] });
+      queryClient.invalidateQueries({ queryKey: [api.admin.getUser.path] });
+      toast({
+        title: "Property sent",
+        description: `It's now in ${data.recipient.email}'s account.`,
+        variant: "success",
+      });
+    },
+  });
+}

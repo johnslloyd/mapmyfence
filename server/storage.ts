@@ -63,6 +63,7 @@ export interface IStorage {
   getProjectWithLines(id: number): Promise<ProjectWithLines | undefined>;
   // Real, permanent delete — the user row AND everything they own.
   deleteUserAndData(id: string): Promise<void>;
+  transferProperty(id: number, toUserId: string): Promise<void>;
 
   // Manual-approval Pro upgrade flow (2026-09-10) — see shared/schema.ts's
   // planRequestedAt comment. The REQUEST side (setting planRequestedAt,
@@ -332,6 +333,14 @@ export class DatabaseStorage implements IStorage {
       await tx.delete(properties).where(eq(properties.userId, id));
       await tx.delete(users).where(eq(users.id, id));
     });
+  }
+
+  // Ownership transfer for the admin "send a property" action. One
+  // UPDATE: everything under a property (projects -> fenceLines ->
+  // coordinates/gates, yardBoundaries) hangs off properties.id, not a
+  // userId, so it all follows the property with no other row touched.
+  async transferProperty(id: number, toUserId: string): Promise<void> {
+    await this.db.update(properties).set({ userId: toUserId }).where(eq(properties.id, id));
   }
 
   async approveProUpgrade(id: string): Promise<any> {
